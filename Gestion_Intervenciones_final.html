@@ -1,0 +1,488 @@
+HTML
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Gestión de Intervenciones</title>
+    <!-- Tailwind CSS para Estilos Móviles -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Librería para leer archivos Excel (.xlsx) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- Librería de Mapas Interactivos (Leaflet) -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        .color-ninguno { background-color: #9ca3af; color: white; }
+        .color-guinda { background-color: #800020; color: white; }
+        .color-verde { background-color: #16a34a; color: white; }
+        .color-amarillo { background-color: #eab308; color: black; }
+        .color-rojo { background-color: #dc2626; color: white; }
+        #map { height: 320px; width: 100%; border-radius: 0.75rem; }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800 pb-12">
+
+    <!-- Encabezado / Navbar -->
+    <header class="bg-slate-900 text-white p-4 sticky top-0 z-50 shadow-md flex justify-between items-center">
+        <h1 class="text-lg font-bold">Panel de Intervenciones</h1>
+        <div class="flex gap-2 items-center">
+            <button onclick="borrarDatosGuardados()" class="bg-red-600 hover:bg-red-700 text-white text-xs py-2 px-3 rounded-lg cursor-pointer font-medium">
+                Borrar datos
+            </button>
+            <label class="bg-blue-600 hover:bg-blue-700 text-white text-xs py-2 px-3 rounded-lg cursor-pointer font-medium">
+                Cargar Excel
+                <input type="file" id="excelInput" accept=".xlsx, .xls" class="hidden" onchange="cargarExcel(event)">
+            </label>
+        </div>
+    </header>
+
+    <div class="p-4 space-y-4 max-w-lg mx-auto">
+
+        <!-- Mapa Interactivo -->
+        <div class="bg-white p-3 rounded-xl shadow">
+            <h2 class="text-sm font-semibold mb-2 flex justify-between items-center">
+                <span>Mapa General de Ubicaciones</span>
+                <span id="mapCounter" class="text-xs text-gray-500">(0 marcas)</span>
+            </h2>
+            <div id="map"></div>
+            <p id="geoStatus" class="text-[11px] text-blue-600 mt-1 hidden">Obteniendo ubicaciones automáticas...</p>
+        </div>
+
+        <!-- Filtros y Buscador -->
+        <div class="bg-white p-4 rounded-xl shadow space-y-3">
+            <div>
+                <label class="text-xs font-semibold text-gray-500 uppercase">Búsqueda</label>
+                <input type="text" id="searchInput" oninput="filtrarYRenderizar()" placeholder="Buscar por Nombre, Colonia, Dirección o Tipo..." 
+                    class="w-full mt-1 p-2 border rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+            </div>
+            
+            <div>
+                <label class="text-xs font-semibold text-gray-500 uppercase">Filtrar por Semáforo</label>
+                <select id="semaforoFilter" onchange="filtrarYRenderizar()" class="w-full mt-1 p-2 border rounded-lg text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none">
+                    <option value="TODOS">Todos los estados</option>
+                    <option value="ninguno">Sin Atención / Sin Color (Pendiente)</option>
+                    <option value="guinda">Guinda (&lt; 4 semanas)</option>
+                    <option value="verde">Verde (4 semanas a 4 meses)</option>
+                    <option value="amarillo">Amarillo (4 a 8 meses)</option>
+                    <option value="rojo">Rojo (Más de 8 meses)</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- Lista de Registros -->
+        <div id="recordsList" class="space-y-3">
+            <p class="text-center text-gray-500 text-sm py-6">Carga un archivo de Excel para comenzar.</p>
+        </div>
+    </div>
+
+    <!-- Modal de Edición -->
+    <div id="editModal" class="fixed inset-0 bg-black/50 hidden flex items-center justify-center p-4 z-50">
+        <div class="bg-white w-full max-w-md rounded-2xl p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+            <h3 class="text-lg font-bold border-b pb-2" id="modalTitle">Actualizar Registro</h3>
+            
+            <form id="editForm" onsubmit="guardarCambios(event)" class="space-y-3">
+                <input type="hidden" id="editId">
+                
+                <div>
+                    <label class="text-xs font-semibold text-gray-600">Nombre / Identificador</label>
+                    <input type="text" id="editNombre" class="w-full p-2 border rounded-lg text-sm bg-gray-100" readonly>
+                </div>
+
+                <div>
+                    <label class="text-xs font-semibold text-gray-600">Tipo de Intervención</label>
+                    <input type="text" id="editTipo" class="w-full p-2 border rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Tipo de intervención...">
+                </div>
+
+                <div>
+                    <label class="text-xs font-semibold text-gray-600">Colonia</label>
+                    <input type="text" id="editColonia" class="w-full p-2 border rounded-lg text-sm bg-gray-100" readonly>
+                </div>
+
+                <div>
+                    <label class="text-xs font-semibold text-gray-600">Dirección</label>
+                    <input type="text" id="editDireccion" class="w-full p-2 border rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none" placeholder="Calle y número...">
+                </div>
+
+                <div>
+                    <label class="text-xs font-semibold text-gray-600">Fecha de Atención</label>
+                    <input type="date" id="editFechaAtencion" class="w-full p-2 border rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none">
+                </div>
+
+                <div>
+                    <label class="text-xs font-semibold text-gray-600">Observaciones</label>
+                    <textarea id="editObservaciones" rows="3" class="w-full p-2 border rounded-lg text-sm focus:ring-2 focus:ring-blue-500 outline-none"></textarea>
+                </div>
+
+                <!-- Botones de Cámara y Galería -->
+                <div class="space-y-2">
+                    <label class="text-xs font-semibold text-gray-600">Adjuntar Evidencia Fotográfica</label>
+                    <div class="grid grid-cols-2 gap-2">
+                        <label class="bg-emerald-600 hover:bg-emerald-700 text-white text-xs py-2 px-3 rounded-lg text-center cursor-pointer font-medium flex items-center justify-center gap-1">
+                            Cámara
+                            <input type="file" accept="image/*" capture="environment" class="hidden" onchange="capturarFoto(event)">
+                        </label>
+                        <label class="bg-purple-600 hover:bg-purple-700 text-white text-xs py-2 px-3 rounded-lg text-center cursor-pointer font-medium flex items-center justify-center gap-1">
+                            Galería
+                            <input type="file" accept="image/*" class="hidden" onchange="capturarFoto(event)">
+                        </label>
+                    </div>
+                    <div id="previewContainer" class="mt-2 hidden">
+                        <img id="photoPreview" class="w-full h-32 object-cover rounded-lg border">
+                    </div>
+                </div>
+
+                <!-- Botones de Acción -->
+                <div class="flex gap-2 pt-2">
+                    <button type="button" onclick="cerrarModal()" class="w-1/2 bg-gray-300 hover:bg-gray-400 text-gray-800 font-semibold py-2 rounded-lg text-sm">Cancelar</button>
+                    <button type="submit" class="w-1/2 bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 rounded-lg text-sm">Aceptar</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Script de Lógica Principal -->
+    <script>
+        let datos = [];
+        let map, markersLayer;
+        let markersMap = {};
+
+        // Persistencia local: los datos NO se borran al cerrar o recargar la página.
+        const STORAGE_KEY = 'gestion_intervenciones_datos_v2';
+
+        function guardarDatos() {
+            try {
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(datos));
+            } catch (error) {
+                console.error('No se pudieron guardar los datos:', error);
+            }
+        }
+
+        function cargarDatosGuardados() {
+            try {
+                const guardados = localStorage.getItem(STORAGE_KEY);
+                if (!guardados) return;
+                const recuperados = JSON.parse(guardados);
+                if (Array.isArray(recuperados)) {
+                    datos = recuperados;
+                }
+            } catch (error) {
+                console.error('No se pudieron recuperar los datos guardados:', error);
+            }
+        }
+
+        function borrarDatosGuardados() {
+            if (!confirm('¿Deseas borrar todos los datos guardados en este navegador? Esta acción no se puede deshacer.')) return;
+            localStorage.removeItem(STORAGE_KEY);
+            datos = [];
+            filtrarYRenderizar();
+        } 
+
+        const COLOR_MAP = {
+            ninguno: '#9ca3af',
+            guinda: '#800020',
+            verde: '#16a34a',
+            amarillo: '#eab308',
+            rojo: '#dc2626'
+        };
+
+        window.onload = () => {
+            map = L.map('map').setView([19.4326, -99.1332], 11);
+            L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap'
+            }).addTo(map);
+            markersLayer = L.layerGroup().addTo(map);
+
+            // Recuperar automáticamente los datos de sesiones anteriores.
+            cargarDatosGuardados();
+
+            if (datos.length > 0) {
+                filtrarYRenderizar();
+                geocodificarUbicacionesFaltantes();
+            }
+        };
+
+        function cargarExcel(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, { type: 'array', cellDates: true });
+                const firstSheet = workbook.SheetNames[0];
+                const rawData = XLSX.utils.sheet_to_json(workbook.Sheets[firstSheet]);
+
+                const nuevosDatos = rawData.map((item, index) => {
+                    const fechaAtencionRaw = item['Fecha de Atención'] || item['FECHA DE ATENCION'] || item.FechaAtencion || item['Fecha Atención'] || '';
+                    return {
+                        id: 'excel_' + Date.now() + '_' + index + '_' + Math.random().toString(36).slice(2),
+                        nombre: item.Nombre || item.NOMBRE || 'Sin Nombre',
+                        tipo: item.Tipo || item.TIPO || item['Tipo de Intervencion'] || item['TIPO DE INTERVENCION'] || item['Tipo Intervención'] || 'Sin Tipo',
+                        colonia: item.Colonia || item.COLONIA || 'Sin Colonia',
+                        direccion: item.Direccion || item.DIRECCION || item.Dirección || item.DIRECCIÓN || 'Sin Dirección',
+                        fechaAtencion: fechaAtencionRaw ? formatearFechaParaInput(fechaAtencionRaw) : '',
+                        observaciones: item.Observaciones || item.OBSERVACIONES || '',
+                        foto: null,
+                        lat: parseFloat(item.Latitud || item.LATITUD || item.lat) || null,
+                        lng: parseFloat(item.Longitud || item.LONGITUD || item.lng || item.long) || null
+                    };
+                });
+
+                // IMPORTANTE: el Excel NO sustituye los datos existentes.
+                // Los registros anteriores permanecen y los nuevos se agregan.
+                datos = datos.concat(nuevosDatos);
+                guardarDatos();
+
+                filtrarYRenderizar();
+                geocodificarUbicacionesFaltantes();
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        async function geocodificarUbicacionesFaltantes() {
+            const sinCoordenadas = datos.filter(d => !d.lat || !d.lng);
+            if (sinCoordenadas.length === 0) return;
+
+            const statusLabel = document.getElementById('geoStatus');
+            statusLabel.classList.remove('hidden');
+
+            for (let item of sinCoordenadas) {
+                const query = `${item.direccion} ${item.colonia}`.replace(/Sin Dirección/g, '').trim();
+                if (!query) continue;
+
+                try {
+                    const resp = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}`);
+                    const resData = await resp.json();
+                    if (resData && resData.length > 0) {
+                        item.lat = parseFloat(resData[0].lat);
+                        item.lng = parseFloat(resData[0].lon);
+                        guardarDatos();
+                        filtrarYRenderizar();
+                    }
+                } catch (err) {
+                    console.error("Error al geocodificar:", err);
+                }
+                await new Promise(r => setTimeout(r, 1000));
+            }
+            statusLabel.classList.add('hidden');
+        }
+
+        function calcularSemaforo(fechaAtencionStr) {
+            if (!fechaAtencionStr) {
+                return { color: 'ninguno', css: 'color-ninguno', label: 'Sin Atención / Pendiente' };
+            }
+            
+            const hoy = new Date();
+            const fechaAtencion = new Date(fechaAtencionStr + 'T00:00:00');
+            
+            const diffTime = Math.abs(hoy - fechaAtencion);
+            const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+            const diffWeeks = diffDays / 7;
+            const diffMonths = diffDays / 30.44;
+
+            if (diffDays <= 0 || diffWeeks < 4) {
+                return { color: 'guinda', css: 'color-guinda', label: 'Guinda (< 4 sem)' };
+            } else if (diffMonths >= 1 && diffMonths < 4) {
+                return { color: 'verde', css: 'color-verde', label: 'Verde (4 sem - 4 meses)' };
+            } else if (diffMonths >= 4 && diffMonths < 8) {
+                return { color: 'amarillo', css: 'color-amarillo', label: 'Amarillo (4 - 8 meses)' };
+            } else {
+                return { color: 'rojo', css: 'color-rojo', label: 'Rojo (> 8 meses)' };
+            }
+        }
+
+        function verEnMapa(id) {
+            const item = datos.find(d => d.id === id);
+            if (!item) return;
+
+            if (item.lat && item.lng) {
+                map.setView([item.lat, item.lng], 16);
+                if (markersMap[id]) {
+                    markersMap[id].openPopup();
+                }
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+            } else {
+                alert(`No se han encontrado coordenadas aún para la colonia: ${item.colonia}`);
+            }
+        }
+
+        function filtrarYRenderizar() {
+            const query = document.getElementById('searchInput').value.toLowerCase();
+            const filterColor = document.getElementById('semaforoFilter').value;
+
+            const datosFiltrados = datos.filter(item => {
+                const semaforo = calcularSemaforo(item.fechaAtencion);
+                const coincideTexto = item.nombre.toLowerCase().includes(query) || 
+                                     item.tipo.toLowerCase().includes(query) ||
+                                     item.colonia.toLowerCase().includes(query) ||
+                                     item.direccion.toLowerCase().includes(query);
+                const coincideSemaforo = filterColor === 'TODOS' || semaforo.color === filterColor;
+                
+                return coincideTexto && coincideSemaforo;
+            });
+
+            renderizarLista(datosFiltrados);
+            actualizarMapa(datosFiltrados);
+        }
+
+        function renderizarLista(items) {
+            const container = document.getElementById('recordsList');
+            container.innerHTML = '';
+
+            if (items.length === 0) {
+                container.innerHTML = '<p class="text-center text-gray-500 text-sm py-4">No se encontraron registros.</p>';
+                return;
+            }
+
+            items.forEach(item => {
+                const semaforo = calcularSemaforo(item.fechaAtencion);
+                const card = document.createElement('div');
+                card.className = 'bg-white p-4 rounded-xl shadow border-l-4 space-y-2';
+                card.style.borderLeftColor = COLOR_MAP[semaforo.color];
+
+                card.innerHTML = `
+                    <div class="flex justify-between items-start">
+                        <div>
+                            <h3 class="font-bold text-gray-800 text-base">${item.nombre}</h3>
+                            <p class="text-xs text-indigo-700 font-semibold mt-0.5">Tipo: <span class="font-normal">${item.tipo}</span></p>
+                            <p class="text-xs text-gray-700 font-semibold mt-0.5">Colonia: <span class="text-blue-700 font-normal">${item.colonia}</span></p>
+                            <p class="text-xs text-gray-700 font-semibold mt-0.5">Dirección: <span class="text-gray-600 font-normal">${item.direccion}</span></p>
+                        </div>
+                        <span class="text-[10px] font-bold px-2 py-1 rounded-full ${semaforo.css}">
+                            ${semaforo.label}
+                        </span>
+                    </div>
+                    <p class="text-xs text-gray-600"><strong>Fecha Atención:</strong> ${item.fechaAtencion || 'Pendiente'}</p>
+                    <p class="text-xs text-gray-600"><strong>Obs:</strong> ${item.observaciones || 'Sin observaciones'}</p>
+                    ${item.foto ? `<img src="${item.foto}" class="w-full h-24 object-cover rounded-lg border mt-2">` : ''}
+                    
+                    <div class="grid grid-cols-2 gap-2 pt-2">
+                        <button onclick="verEnMapa(${item.id})" class="bg-blue-600 hover:bg-blue-700 text-white text-xs py-2 rounded-lg font-semibold flex items-center justify-center gap-1">
+                            Ubicación
+                        </button>
+                        <button onclick="abrirModal(${item.id})" class="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs py-2 rounded-lg font-semibold border flex items-center justify-center gap-1">
+                            Editar
+                        </button>
+                    </div>
+                `;
+                container.appendChild(card);
+            });
+        }
+
+        function actualizarMapa(items) {
+            markersLayer.clearLayers();
+            markersMap = {};
+            let bounds = [];
+
+            items.forEach(item => {
+                if (item.lat && item.lng) {
+                    const semaforo = calcularSemaforo(item.fechaAtencion);
+                    
+                    const markerIcon = L.divIcon({
+                        className: 'custom-pin',
+                        html: `<div style="background-color: ${COLOR_MAP[semaforo.color]}; width: 20px; height: 20px; border-radius: 50%; border: 2px solid white; box-shadow: 0 0 5px rgba(0,0,0,0.5);"></div>`,
+                        iconSize: [20, 20],
+                        iconAnchor: [10, 10]
+                    });
+
+                    const marker = L.marker([item.lat, item.lng], { icon: markerIcon })
+                        .bindPopup(`
+                            <div class="text-xs space-y-1">
+                                <b>${item.nombre}</b><br>
+                                <span>Tipo: <b>${item.tipo}</b></span><br>
+                                <span>Colonia: <b>${item.colonia}</b></span><br>
+                                <span>Dirección: <b>${item.direccion}</b></span><br>
+                                <span>Atención: <b>${item.fechaAtencion || 'Pendiente'}</b></span><br>
+                                <span>Estado: <b>${semaforo.label}</b></span>
+                                <div class="pt-2">
+                                    <button onclick="abrirModal(${item.id})" class="bg-blue-600 text-white px-2 py-1 rounded text-[10px] font-bold w-full">Editar</button>
+                                </div>
+                            </div>
+                        `);
+                    
+                    markersLayer.addLayer(marker);
+                    markersMap[item.id] = marker;
+                    bounds.push([item.lat, item.lng]);
+                }
+            });
+
+            document.getElementById('mapCounter').innerText = `(${bounds.length} ubicadas)`;
+            
+            if (bounds.length > 0) {
+                map.fitBounds(bounds, { padding: [30, 30] });
+            }
+        }
+
+        function abrirModal(id) {
+            const item = datos.find(d => d.id === id);
+            if (!item) return;
+
+            document.getElementById('editId').value = item.id;
+            document.getElementById('editNombre').value = item.nombre;
+            document.getElementById('editTipo').value = item.tipo !== 'Sin Tipo' ? item.tipo : '';
+            document.getElementById('editColonia').value = item.colonia;
+            document.getElementById('editDireccion').value = item.direccion !== 'Sin Dirección' ? item.direccion : '';
+            document.getElementById('editFechaAtencion').value = item.fechaAtencion || '';
+            document.getElementById('editObservaciones').value = item.observaciones;
+            
+            const preview = document.getElementById('photoPreview');
+            const previewContainer = document.getElementById('previewContainer');
+            if (item.foto) {
+                preview.src = item.foto;
+                previewContainer.classList.remove('hidden');
+            } else {
+                preview.src = '';
+                previewContainer.classList.add('hidden');
+            }
+
+            document.getElementById('editModal').classList.remove('hidden');
+        }
+
+        function cerrarModal() {
+            document.getElementById('editModal').classList.add('hidden');
+        }
+
+        function capturarFoto(event) {
+            const file = event.target.files[0];
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    document.getElementById('photoPreview').src = e.target.result;
+                    document.getElementById('previewContainer').classList.remove('hidden');
+                }
+                reader.readAsDataURL(file);
+            }
+        }
+
+        function guardarCambios(event) {
+            event.preventDefault();
+            const id = parseInt(document.getElementById('editId').value);
+            const item = datos.find(d => d.id === id);
+
+            if (item) {
+                item.tipo = document.getElementById('editTipo').value || 'Sin Tipo';
+                item.direccion = document.getElementById('editDireccion').value || 'Sin Dirección';
+                item.fechaAtencion = document.getElementById('editFechaAtencion').value;
+                item.observaciones = document.getElementById('editObservaciones').value;
+                
+                const previewSrc = document.getElementById('photoPreview').src;
+                if (previewSrc && !previewSrc.endsWith('#')) {
+                    item.foto = previewSrc;
+                }
+
+                guardarDatos();
+                filtrarYRenderizar();
+                cerrarModal();
+            }
+        }
+
+        function formatearFechaParaInput(fecha) {
+            if (!fecha) return '';
+            const d = new Date(fecha);
+            if (isNaN(d.getTime())) return '';
+            return d.toISOString().split('T')[0];
+        }
+    </script>
+</body>
+</html>
